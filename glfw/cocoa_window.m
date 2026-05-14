@@ -4371,7 +4371,7 @@ add_uri_list_drag_items(_GLFWwindow *window, NSMutableArray<NSDraggingItem*>* dr
         if (use_promises && [[url scheme] caseInsensitiveCompare:@"file"] == NSOrderedSame) {
             NSString *extension = [url pathExtension];
             UTType *type = [UTType typeWithFilenameExtension:extension];
-            if (!type) type = UTTypeItem;
+            if (!type) type = UTTypeData;
             snprintf(buf, sizeof(buf), "kitty-internal/uri-list-item-%d", count);
             NSString *filename = [url lastPathComponent];
             GLFWFilePromiseProviderDelegate* delegate = [[[GLFWFilePromiseProviderDelegate alloc]
@@ -4409,11 +4409,15 @@ add_drag_items(_GLFWwindow *window, NSMutableArray<NSDraggingItem*>* dragItems, 
         [pbItem setData:data forType:utiString];
         w = pbItem;
     } else {
-        // Create file promise provider with our delegate
+        // Create file promise provider with our delegate.
+        // NSFilePromiseProvider requires a UTI conforming to public.data; roundtrip
+        // UTIs are opaque custom strings with no conformance hierarchy, so fall back
+        // to UTTypeData for those.
+        NSString *fileTypeForProvider = [utiString hasPrefix:UTI_ROUNDTRIP_PREFIX] ? UTTypeData.identifier : utiString;
         GLFWFilePromiseProviderDelegate* delegate = [[[GLFWFilePromiseProviderDelegate alloc]
             initWithWindow:window mimeType:mime_item->mime_type fileName:NULL instanceId:_glfw.drag.instance_id] autorelease];
         NSFilePromiseProvider *provider = [[[NSFilePromiseProvider alloc]
-            initWithFileType:utiString delegate:delegate] autorelease];
+            initWithFileType:fileTypeForProvider delegate:delegate] autorelease];
         // Store the delegate in the provider's user info so it's retained
         provider.userInfo = delegate;
         w = provider;
@@ -4659,7 +4663,8 @@ _glfwPlatformStartDrag(_GLFWwindow* window, const GLFWimage* thumbnail) {@autore
     NSString* extension = @"data";
     if (mimeType) {
         UTType *type = [UTType typeWithMIMEType:@(mimeType)];
-        extension = type.preferredFilenameExtension;
+        NSString *ext = type.preferredFilenameExtension;
+        if (ext) extension = ext;
     }
     return [NSString stringWithFormat:@"kitty-drag-source-%@.%@", [[NSUUID UUID] UUIDString], extension];
 }
