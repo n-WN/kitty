@@ -1760,19 +1760,18 @@ _glfwPlatformRequestDropData(_GLFWwindow *window, const char *mime) {
             char *mt = _glfw_strdup(mime);
             NSMutableArray *collected_urls = [[NSMutableArray alloc] init];
             dispatch_group_t group = dispatch_group_create();
-            NSOperationQueue *opQueue = [[NSOperationQueue alloc] init];
-            opQueue.maxConcurrentOperationCount = 1;  // serial: safe to append to collected_urls
+            // Use the main queue: NSFilePromiseReceiver works most reliably with it,
+            // and all accesses to collected_urls stay on the main thread.
             for (NSFilePromiseReceiver *receiver in file_receivers) {
                 dispatch_group_enter(group);
                 [receiver receivePromisedFilesAtDestination:tmpDirURL options:@{}
-                    operationQueue:opQueue
+                    operationQueue:[NSOperationQueue mainQueue]
                     reader:^(NSURL *fileURL, NSError *errorOrNil) {
                     if (!errorOrNil && fileURL) [collected_urls addObject:fileURL];
                     dispatch_group_leave(group);
                 }];
             }
             dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-                dispatch_release(group);
                 _GLFWwindow *w = _glfwWindowForId(wid);
                 if (w && w->ns.drop_data.file_promise_mapping) {
                     if (w->ns.drop_data.data_mapping == nil)
@@ -1789,9 +1788,10 @@ _glfwPlatformRequestDropData(_GLFWwindow *window, const char *mime) {
                     _glfwInputDropEvent(w, GLFW_DROP_DATA_AVAILABLE, 0, 0, mimes, 1, false);
                 }
                 [collected_urls release];
-                [opQueue release];
                 free(mt);
             });
+            // Release our reference to the group; the notify block holds its own retain.
+            dispatch_release(group);
             return 0;
         }
     } else if (strcmp(mime, "text/plain") == 0 || strcmp(mime, "text/plain;charset=utf-8") == 0) {
@@ -4773,7 +4773,7 @@ _glfwPlatformStartDrag(_GLFWwindow* window, const GLFWimage* thumbnail) {@autore
         [fileManager removeItemAtURL:url error:&error];
         return;
     }
-    file_handle = fileHandle; completion_handler = completionHandler;
+    file_handle = fileHandle; completion_handler = Block_copy(completionHandler);
     file_url = [url retain];
     [self request_drag_data];
 }
